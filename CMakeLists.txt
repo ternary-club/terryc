@@ -8,7 +8,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 include(FetchContent)
 FetchContent_Declare(taylor
   GIT_REPOSITORY https://github.com/ternary-club/taylor.git
-  GIT_TAG v1)
+  GIT_TAG v1.0.0)
 FetchContent_MakeAvailable(taylor)
 
 if(NOT MSVC)

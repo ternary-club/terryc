@@ -17,7 +17,7 @@ Language changes update `terry.md`, the grammar, `semantics.py` and the tests in
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
 ```
 
-CMake fetches TAYLOR's `v1` branch for the shared core. To build against a local checkout, add
+CMake fetches TAYLOR's `v1.0.0` tag for the shared core. To build against a local checkout, add
 `-DFETCHCONTENT_SOURCE_DIR_TAYLOR=$PWD/../taylor`.
 
 ## Checks
@@ -28,10 +28,13 @@ python3 tests/semantics_test.py 1000       # random expressions against spec/sem
 python3 ../taylor/tests/conformance.py     # the shared conformance corpus
 ```
 
-## Branching
+## Branching and releases
 
-All v1 work lives on the `v1` branch. Nothing merges into `main` until every Ternary Club repository's
-v1 work is done. Releases, image publishing and deploys happen only after that joint merge.
+`main` is the released line. Changes land through a branch and a pull request, and CI runs on pull
+requests and on `main`. A release is a `vX.Y.Z` tag on `main`. Sibling Ternary Club repositories are
+consumed at their release tags (currently `v1.0.0`).
+Pushing a tag builds the `terryc` binaries for Linux (x86-64, arm64), macOS (arm64) and Windows (x86-64)
+and publishes them as a GitHub release.
 
 ## Repository rules
 
