@@ -1,0 +1,13 @@
+# Prints a greeting, one character at a time.
+tryte message[] = "Hello, ternary world!\n"
+const length = 22
+
+Start
+    3c = 0
+Loop
+    3a = message[3c]
+    call 2
+    3c += 1
+    goto 3c <=> length ?
+        < Loop
+        : End

@@ -1,0 +1,4 @@
+# error: 4:1 a constant cannot be assigned to
+const k = 3
+Start
+k = 4

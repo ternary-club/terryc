@@ -1,0 +1,3 @@
+# error: 3:6 invalid digit in number literal
+Start
+3a = 0t123

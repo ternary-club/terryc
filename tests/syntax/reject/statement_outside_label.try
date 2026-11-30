@@ -1,0 +1,2 @@
+# error: 2:1 statements must come after the first label
+3a = 1

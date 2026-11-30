@@ -1,0 +1,3 @@
+# error: 3:9 value does not fit in the destination
+Start
+LDI 1a, 10000

@@ -1,0 +1,53 @@
+file          = { line } ;
+line          = [ declaration | label | statement ] [ comment ] newline ;
+comment       = "#" { any-but-newline } ;
+
+declaration   = size name [ "[" [ constexpr ] "]" ] [ "=" initializer ]
+              | "const" name "=" constexpr ;
+size          = "tryte" | "word" | "triple" ;
+initializer   = constexpr | string | "{" constexpr { "," constexpr } "}" ;
+
+label         = LABEL ;
+
+statement     = target assignop expr
+              | "store" expr register
+              | "load" register expr
+              | "call" constexpr
+              | "goto" ( LABEL | quaternary )
+              | "gosub" LABEL
+              | "return"
+              | "push" register
+              | "pop" register
+              | MNEMONIC [ operand { "," operand } ] ;
+assignop      = "=" | dyadic "=" ;
+target        = register | name [ "[" expr "]" ] | memory ;
+memory        = [ "word" | "triple" | "tryte" ] "[" expr "]" ;
+operand       = register | relation | LABEL | "[" [ register ( "+" | "-" ) ] expr "]" | "[" expr "]" | expr ;
+relation      = "<" | "=" | ">" | "<=" | ">=" | "!=" ;
+
+expr          = compare [ "?" outcomes ] ;
+quaternary    = compare "?" outcomes ;
+outcomes      = outcome { [ newline ] outcome } ;
+outcome       = ( "<" | "==" | ">" | "<=" | ">=" | "!=" | ":" ) ( expr | LABEL ) ;
+compare       = tritwise [ "<=>" tritwise ] ;
+tritwise      = additive { tritop additive } ;
+tritop        = [ "=" ] ( "&" | "|" | "^" | "~&" | "~|" | "**" | "/%" | "/+" ) ;
+additive      = term { ( "+" | "-" ) term } ;
+term          = unary { ( "*" | "/" | "%" ) unary } ;
+unary         = { "-" | "~" | "+/" | "-/" | "%|" | "%/" | "%-" | "/\" | "\/" } primary ;
+primary       = number | char | register | name [ "[" expr "]" ] | memory | "@" name | "(" expr ")" ;
+dyadic        = "+" | "-" | "*" | "/" | "%" | tritop ;
+
+constexpr     = expr ;  (* restricted: no registers, memory, <=> or quaternary *)
+
+number        = decimal | "0t" { "0" | "1" | "2" }+ | "0b" { "N" | "0" | "1" }+ | "0h" { hept }+ ;
+hept          = digit | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "K" | "M" | "N" | "P" | "R" | "T"
+              | "V" | "X" | "Z" ;  (* case-insensitive *)
+char          = "'" ( any-but-quote | escape ) "'" ;
+string        = '"' { any-but-dquote | escape } '"' ;
+escape        = "\" ( "n" | "t" | "\" | "'" | '"' ) ;
+register      = ( "1" | "2" | "3" ) row | "9" ( "a" | "b" | "c" ) ;
+row           = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" ;
+LABEL         = upper { letter | digit } ;
+name          = ( lower | "_" ) { lower | digit | "_" } ;
+MNEMONIC      = upper { upper | digit } ;  (* an isa.json mnemonic or alias *)

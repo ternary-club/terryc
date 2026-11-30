@@ -1,0 +1,42 @@
+name: build
+
+on:
+  push:
+    branches: [v1]
+  pull_request:
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terryc-${{ matrix.os }}
+          path: |
+            build/terryc
+            build/Release/terryc.exe
+
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ternary-club/taylor
+          ref: v1
+          path: taylor
+      - run: cmake -S taylor -B taylor/build -DCMAKE_BUILD_TYPE=Release && cmake --build taylor/build
+      - run: cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_TAYLOR=$PWD/taylor -DCMAKE_BUILD_TYPE=Release && cmake --build build
+      - name: Syntax corpus
+        run: CONFORMANCE=taylor/conformance python3 tests/syntax_test.py
+      - name: Expression semantics
+        run: TAYLOR=taylor/build/taylor SEED=${{ github.run_number }} python3 tests/semantics_test.py 1000
+      - name: Conformance corpus
+        run: TERRYC=build/terryc python3 taylor/tests/conformance.py

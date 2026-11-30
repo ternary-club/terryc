@@ -1,0 +1,4 @@
+# error: 4:1 duplicated label
+Start
+    HALT
+Start

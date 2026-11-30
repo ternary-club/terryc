@@ -1,0 +1,3 @@
+# error: 3:12 a label can only be an outcome of goto
+Start
+3a = 1 ? < Start : 4

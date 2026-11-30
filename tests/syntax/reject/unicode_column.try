@@ -1,0 +1,3 @@
+# error: 3:12 unknown name
+Start
+3a = 'é' + nope
