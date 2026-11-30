@@ -25,6 +25,8 @@ The executable parts of this contract are:
 |---|---|---|
 | Label | `[A-Z][A-Za-z0-9]*` | PascalCase. `Continue` and `End` are reserved. A label may not be spelled like an instruction mnemonic. |
 | Variable or constant | `[a-z_][a-z0-9_]*` | Not a keyword, not register-shaped. |
+
+Labels, variables and constants have at most 63 characters.
 | Register | `1a`..`1i`, `2a`..`2i`, `3a`..`3i`, `9a`, `9b`, `9c` | Views as defined by TAYLOR. |
 | Keyword | `tryte word triple const store load call goto gosub return push pop` | |
 | Mnemonic | Any `isa.json` mnemonic or alias, upper case | Starts an instruction statement. |
@@ -41,7 +43,7 @@ The executable parts of this contract are:
 | `"text"` | A string, only as an array initializer. |
 
 Every literal denotes an integer, whatever width it is stored at. Storing a value outside the target's
-range is an error.
+range is an error. A literal whose magnitude exceeds `3^162` is an error.
 
 ## Declarations (external area)
 
@@ -59,7 +61,9 @@ word buffer[100]
   (default zero). Arrays reserve `N` elements, or as many as the initializer has.
 - `const` reserves nothing. Its value is a constant expression, folded at assembly time.
 - Constant expressions may use literals, constants, `@name` and every operator except `<=>` and the
-  quaternary operator.
+  quaternary operator. Constants that refer to each other in a cycle are an error. Folding a constant may nest
+  at most 1024 levels, counting every operator and every step to a constant declared later.
+- The whole program (code, then data) must fit in 14,348,907 trytes (3 metri, TAYLOR's default memory).
 - Variables live after the code, in declaration order.
 
 ## Statements (internal area)
@@ -71,7 +75,7 @@ word buffer[100]
 | `target op= expr` | Same as `target = target op (expr)` for every dyadic operator `op`. |
 | `store address reg` | `[address] = reg` at the register's width (thesis form). |
 | `load reg address` | `reg = [address]` at the register's width (thesis form). |
-| `call service` | Host call `SYS service`. The service must be a constant expression. Arguments are whatever is in `3a`, `3b`, `3c`. |
+| `call service` | Host call `SYS service`. The service must be a constant expression that fits in a word. Arguments are whatever is in `3a`, `3b`, `3c`. |
 | `goto target` | Jumps to a label. `target` may be a quaternary expression yielding labels. |
 | `gosub Label` / `return` | Subroutine call (`JSR`) and return (`RET`). |
 | `push reg` / `pop reg` | Stack push and pop at the register's width. |
@@ -96,6 +100,9 @@ Operators, from tightest to loosest binding. Every dyadic level is left-associat
 | 5 | `&` `\|` `^` `~&` `~\|` `**` `/%` `/+` and their logical forms `=&` `=\|` ... | tritwise min, max, xor, nand, nor, any, consensus, sum. The `=` form yields the sign of the tritwise result (a trilean). |
 | 6 | `<=>` | the sign of the exact difference |
 | 7 | `cond ? outcomes` | the quaternary operator |
+
+An expression nests at most 256 levels deep. Every operator, prefix, parenthesis, quaternary operator and
+bracket adds a level, so a chain of 257 additions is as deep as 257 nested parentheses.
 
 Operators are read by longest match. Every operation computes at the width of the value being produced
 (the assignment target, or a word for `goto`, `call` and addresses), with the semantics of the matching
@@ -143,7 +150,8 @@ accepted. The assembler picks the short or long immediate form.
   scratch rows are clobbered by any statement with an expression, and `sp` is restored by the end of every
   statement.
 - Triple-width expressions accept at most one operator, and its operands must be triple registers or
-  constants. Anything larger is an error.
+  constants. Anything larger is an error. A constant right operand goes through `9a` (or `9b` when the
+  left operand is in rows `a` to `c`), which is pushed before and popped after, so it keeps its value.
 - A `BR3` whose targets are out of its 9-trit range goes through nearby `JMP` stubs.
 - `goto End` jumps to a `HALT` placed after the code. Data follows it.
 
@@ -159,4 +167,6 @@ accepted. The assembler picks the short or long immediate form.
 
 - Every problem is reported as `file:line:column: error: message`, all of them in one run. Exit status is
   `1` when there are errors.
+- A character the language doesn't use is reported as itself, a control character as `U+XXXX`, and a byte
+  that isn't UTF-8 as `0xXX`.
 - `--json` prints `[{"line": l, "column": c, "message": "..."}]` instead, for editors and the playground.

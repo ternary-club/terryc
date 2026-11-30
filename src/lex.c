@@ -6,6 +6,8 @@
 
 #include "internal.h"
 
+#define LITERAL_LIMIT_TRITS 162
+
 static const char HEPT[] = "0123456789ABCDEFGHKMNPRTVXZ";
 
 static const char *const OPS[] = {
@@ -117,19 +119,26 @@ static token number(lexer *lx, token t) {
         advance(lx, 2);
     }
     int radix = base == -3 ? 3 : base;
-    tc_big value = tc_big_from_i64(0);
-    int count = 0, bad = 0;
+    tc_big value = tc_big_from_i64(0), limit = tc_big_pow3(LITERAL_LIMIT_TRITS);
+    int count = 0, bad = 0, large = 0;
     while (ident_char(peek(lx, 0))) {
         int d = digit_value(base, peek(lx, 0));
         if ((base == -3 && d == -2) || (base != -3 && d < 0))
             bad = 1;
-        else
+        else if (!large) {
             value = tc_big_add(tc_big_mul(value, tc_big_from_i64(radix)), tc_big_from_i64(d));
+            large = tc_big_cmp(value, limit) > 0 || tc_big_cmp(value, tc_big_neg(limit)) < 0;
+        }
         count++;
         advance(lx, 1);
     }
     if (bad || count == 0) {
         diag(lx->result, t.line, t.column, "invalid digit in number literal");
+        t.kind = T_BAD;
+        return t;
+    }
+    if (large) {
+        diag(lx->result, t.line, t.column, "number literal is too large");
         t.kind = T_BAD;
         return t;
     }
@@ -179,12 +188,18 @@ token lexer_next(lexer *lx) {
         return number(lx, t);
     }
     if (isalpha(c) || c == '_') {
-        size_t n = 0;
+        size_t n = 0, length = 0;
         while (ident_char(peek(lx, 0))) {
             if (n < sizeof t.text - 1) t.text[n++] = (char)peek(lx, 0);
+            length++;
             advance(lx, 1);
         }
         t.text[n] = 0;
+        if (length > n) {
+            diag(lx->result, t.line, t.column, "a name is longer than %d characters", (int)(sizeof t.text - 1));
+            t.kind = T_BAD;
+            return t;
+        }
         if (isupper(c)) {
             int all_upper = 1;
             for (size_t i = 0; i < n; i++)
@@ -244,8 +259,16 @@ token lexer_next(lexer *lx) {
             return t;
         }
     }
-    diag(lx->result, t.line, t.column, "unexpected character '%c'", c);
-    advance(lx, 1);
+    int extra = c >= 0xf8 ? 0 : c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc2 ? 1 : 0;
+    int valid = c < 0x80 || extra > 0;
+    for (int i = 1; valid && i <= extra; i++) valid = (peek(lx, (size_t)i) & 0xc0) == 0x80;
+    if (c < 0x20 || c == 0x7f)
+        diag(lx->result, t.line, t.column, "unexpected character U+%04X", c);
+    else if (valid)
+        diag(lx->result, t.line, t.column, "unexpected character '%.*s'", extra + 1, lx->src + lx->pos);
+    else
+        diag(lx->result, t.line, t.column, "unexpected byte 0x%02X", c);
+    advance(lx, valid ? (size_t)extra + 1 : 1);
     t.kind = T_BAD;
     return t;
 }

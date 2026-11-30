@@ -4,6 +4,8 @@
 #include "internal.h"
 #include "ternary/machine.h"
 
+#define MAX_NESTING 256
+
 typedef struct {
     lexer lx;
     token cur;
@@ -11,6 +13,7 @@ typedef struct {
     unit *u;
     int internal;
     int failed;
+    int nesting;
 } parser;
 
 static void next(parser *p) {
@@ -57,6 +60,15 @@ static expr *new_expr(parser *p, expr_kind kind) {
     e->kind = kind;
     e->line = p->cur.line;
     e->column = p->cur.column;
+    e->height = 1;
+    return e;
+}
+
+static int height(const expr *e) { return e ? e->height : 0; }
+
+static expr *nest(parser *p, expr *e, const expr *child) {
+    if (e && height(child) + 1 > e->height) e->height = height(child) + 1;
+    if (e && e->height > MAX_NESTING) error(p, "this expression nests deeper than 256 levels");
     return e;
 }
 
@@ -80,6 +92,7 @@ static expr *parse_memory(parser *p, int width) {
     e->width = width;
     next(p);
     e->a = parse_expr(p, 0);
+    nest(p, e, e->a);
     expect_punct(p, ']', "expected ']'");
     return e;
 }
@@ -143,6 +156,7 @@ static expr *parse_primary(parser *p) {
             e->kind = E_INDEX;
             next(p);
             e->a = parse_expr(p, 0);
+            nest(p, e, e->a);
             expect_punct(p, ']', "expected ']'");
         }
         return e;
@@ -159,8 +173,14 @@ static expr *parse_unary(parser *p) {
             expr *e = new_expr(p, E_UNARY);
             strcpy(e->op, PREFIX[i]);
             next(p);
+            if (++p->nesting > MAX_NESTING) {
+                error(p, "this expression nests deeper than 256 levels");
+                p->nesting--;
+                return e;
+            }
             e->a = parse_unary(p);
-            return e;
+            p->nesting--;
+            return nest(p, e, e->a);
         }
     return parse_primary(p);
 }
@@ -174,7 +194,8 @@ static expr *binary(parser *p, const char *op, expr *a, expr *b) {
     }
     e->a = a;
     e->b = b;
-    return e;
+    nest(p, e, a);
+    return nest(p, e, b);
 }
 
 static int match_any(parser *p, const char *const *ops) {
@@ -255,6 +276,7 @@ static expr *parse_quaternary(parser *p, expr *cond, int allow_labels) {
     e->line = cond->line;
     e->column = cond->column;
     e->a = cond;
+    nest(p, e, cond);
     next(p);
     int covered[3] = {0, 0, 0};
     while (!p->failed && at_outcome(p)) {
@@ -286,6 +308,7 @@ static expr *parse_quaternary(parser *p, expr *cond, int allow_labels) {
             next(p);
         } else {
             o->value = parse_expr(p, allow_labels);
+            nest(p, e, o->value);
         }
         if (is_else) break;
     }
@@ -297,8 +320,14 @@ static expr *parse_quaternary(parser *p, expr *cond, int allow_labels) {
 }
 
 static expr *parse_expr(parser *p, int allow_labels) {
+    if (++p->nesting > MAX_NESTING) {
+        error(p, "this expression nests deeper than 256 levels");
+        p->nesting--;
+        return 0;
+    }
     expr *e = parse_compare(p);
-    if (!p->failed && e && is_op(p, "?")) return parse_quaternary(p, e, allow_labels);
+    if (!p->failed && e && is_op(p, "?")) e = parse_quaternary(p, e, allow_labels);
+    p->nesting--;
     return e;
 }
 

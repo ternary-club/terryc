@@ -32,6 +32,8 @@ jobs:
           repository: ternary-club/taylor
           ref: v1
           path: taylor
+      - name: Generated tokens are current
+        run: ISA=taylor/spec/isa.json python3 tools/gen_tokens.py && git diff --exit-code spec/tokens.json
       - run: cmake -S taylor -B taylor/build -DCMAKE_BUILD_TYPE=Release && cmake --build taylor/build
       - run: cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_TAYLOR=$PWD/taylor -DCMAKE_BUILD_TYPE=Release && cmake --build build
       - name: Syntax corpus

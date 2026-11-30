@@ -21,8 +21,13 @@ static char *read_all(const char *path, size_t *length) {
 
 static void json_escape(FILE *out, const char *s) {
     for (; *s; s++) {
-        if (*s == '"' || *s == '\\') fputc('\\', out);
-        fputc(*s, out);
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\')
+            fprintf(out, "\\%c", c);
+        else if (c < 0x20)
+            fprintf(out, "\\u%04x", c);
+        else
+            fputc(c, out);
     }
 }
 
@@ -81,7 +86,7 @@ int main(int argc, char **argv) {
         if (output) path = strcpy(realloc(path, strlen(output) + 1), output);
         size_t size;
         unsigned char *bytes = tc_ter_encode(&r.program, &size);
-        FILE *f = fopen(path, "wb");
+        FILE *f = bytes ? fopen(path, "wb") : 0;
         if (!f || fwrite(bytes, 1, size, f) != size) {
             fprintf(stderr, "terryc: cannot write %s\n", path);
             status = 2;

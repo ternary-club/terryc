@@ -12,6 +12,7 @@
 #define ROW_H 7
 #define ROW_I 8
 #define MAX_ITERATIONS 64
+#define MAX_CONSTANT_DEPTH 1024
 
 typedef enum { IMM_NONE, IMM_FIXED, IMM_EXPR, IMM_LABEL, IMM_BR3 } imm_kind;
 
@@ -45,6 +46,7 @@ typedef struct {
     int layout_ready;
     int64_t code_end, data_end;
     int errors_before;
+    int quiet;
 } gen;
 
 static int reg(int row, int view) { return (row - 4) + 9 * view; }
@@ -54,7 +56,9 @@ static int view_for(int width) { return width == 81 ? 4 : width / 9; }
 static int acc(int width) { return width == 81 ? reg(ROW_G, 4) : reg(ROW_H, view_for(width)); }
 static int tmp(int width) { return reg(ROW_I, view_for(width)); }
 
-static void error_at(gen *g, int line, int column, const char *message) { diag(g->result, line, column, "%s", message); }
+static void error_at(gen *g, int line, int column, const char *message) {
+    if (!g->quiet) diag(g->result, line, column, "%s", message);
+}
 
 static int new_label(gen *g, const char *name) {
     if (g->label_count == g->label_capacity)
@@ -154,12 +158,33 @@ static tc_big monadic_const(const char *op, tc_big x, int n) {
     return tc_big_from_digits(d, n);
 }
 
-static int eval_const(gen *g, expr *e, int width, tc_big *out, int depth) {
-    if (!e) return 0;
-    if (depth > 64) {
-        error_at(g, e->line, e->column, "constant definitions refer to each other in a cycle");
+static int eval_const(gen *g, expr *e, int width, tc_big *out, int depth);
+
+static int fold_constant(gen *g, decl *d, const expr *use, tc_big *out, int depth) {
+    if (d->folded) {
+        *out = d->value;
+        return 1;
+    }
+    if (d->folding) {
+        error_at(g, use->line, use->column, "constant definitions refer to each other in a cycle");
         return 0;
     }
+    if (depth >= MAX_CONSTANT_DEPTH) {
+        error_at(g, use->line, use->column, "constant definitions nest deeper than 1024 levels");
+        return 0;
+    }
+    d->folding = 1;
+    int ok = eval_const(g, d->init[0], 81, out, depth + 1);
+    d->folding = 0;
+    if (ok && g->layout_ready) {
+        d->value = *out;
+        d->folded = 1;
+    }
+    return ok;
+}
+
+static int eval_const(gen *g, expr *e, int width, tc_big *out, int depth) {
+    if (!e) return 0;
     switch (e->kind) {
         case E_NUM:
             *out = e->number;
@@ -174,7 +199,7 @@ static int eval_const(gen *g, expr *e, int width, tc_big *out, int depth) {
                 error_at(g, e->line, e->column, "a variable is not a constant");
                 return 0;
             }
-            return eval_const(g, d->init[0], 81, out, depth + 1);
+            return fold_constant(g, d, e, out, depth);
         }
         case E_ADDR: {
             decl *d = find_decl(g, e->name);
@@ -321,12 +346,22 @@ static int gen_triple(gen *g, expr *e) {
             error_at(g, e->line, e->column, "this expression is too complex for a triple; use registers");
             return 0;
         }
-        if (e->b->kind != E_REG) {
-            error_at(g, e->line, e->column, "in a triple expression the right operand must be a register");
+        if (e->b->kind == E_REG) {
+            if (!gen_triple(g, e->a)) return 0;
+            emit(g, op_for(e->op), r, e->b->reg_field);
+            return 1;
+        }
+        if (!is_const_expr(g, e->b)) {
+            error_at(g, e->line, e->column, "in a triple expression the right operand must be a register or a constant");
             return 0;
         }
+        int left_row = e->a->kind == E_REG ? row_of(e->a->reg_field) : -1;
+        int spill = left_row >= 0 && left_row < 3 ? reg(3, 4) : reg(0, 4);
+        emit(g, TC_OP_PUSH, spill, 0);
+        emit_load_value(g, spill, e->b, 81);
         if (!gen_triple(g, e->a)) return 0;
-        emit(g, op_for(e->op), r, e->b->reg_field);
+        emit(g, op_for(e->op), r, spill);
+        emit(g, TC_OP_POP, spill, 0);
         return 1;
     }
     if (e->kind == E_UNARY) {
@@ -389,12 +424,20 @@ static int leaf_source(gen *g, expr *e, int width) {
     return tmp(width);
 }
 
+static int compare_source(gen *g, expr *e, int width) {
+    if (e->kind == E_REG && tc_view_trits(view_of(e->reg_field)) > width) {
+        emit(g, TC_OP_MOV, tmp(width), e->reg_field);
+        return tmp(width);
+    }
+    return leaf_source(g, e, width);
+}
+
 static int gen_condition(gen *g, expr *cond) {
     if (cond->kind == E_BINARY && strcmp(cond->op, "<=>") == 0) {
         int r = acc(27);
         if (is_leaf(g, cond->b)) {
             if (!gen_expr(g, cond->a, 27)) return 0;
-            emit(g, TC_OP_CMP, r, leaf_source(g, cond->b, 27));
+            emit(g, TC_OP_CMP, r, compare_source(g, cond->b, 27));
         } else {
             if (!gen_expr(g, cond->b, 27)) return 0;
             emit(g, TC_OP_PUSH, r, 0);
@@ -484,7 +527,7 @@ static int gen_expr(gen *g, expr *e, int width) {
             int op = compare ? TC_OP_CMP : op_for(e->op);
             if (is_leaf(g, e->b)) {
                 if (!gen_expr(g, e->a, width)) return 0;
-                emit(g, op, r, leaf_source(g, e->b, width));
+                emit(g, op, r, compare ? compare_source(g, e->b, width) : leaf_source(g, e->b, width));
             } else {
                 if (!gen_expr(g, e->b, width)) return 0;
                 emit(g, TC_OP_PUSH, r, 0);
@@ -698,7 +741,12 @@ static void lower(gen *g) {
                     error_at(g, s->line, s->column, "call needs a constant service number");
                     break;
                 }
-                if (eval_const(g, s->value, 27, &service, 0)) emit_fixed(g, TC_OP_SYS, 0, 0, tc_big_to_i64(service));
+                if (!eval_const(g, s->value, 27, &service, 0)) break;
+                if (!tc_big_in_range(service, 27)) {
+                    error_at(g, s->value->line, s->value->column, "a service number must fit in a word");
+                    break;
+                }
+                emit_fixed(g, TC_OP_SYS, 0, 0, tc_big_to_i64(service));
                 break;
             }
             case S_GOTO:
@@ -821,6 +869,29 @@ static void layout(gen *g) {
     }
     g->data_end = address;
     g->layout_ready = 1;
+    for (int i = 0; i < g->u->decl_count; i++) g->u->decls[i].folded = 0;
+    g->quiet = 1;
+    for (int i = 0; i < g->u->decl_count; i++) {
+        decl *d = &g->u->decls[i];
+        tc_big value;
+        if (d->is_const) fold_constant(g, d, d->init[0], &value, 0);
+    }
+    g->quiet = 0;
+}
+
+static int fits_memory(gen *g) {
+    if (g->data_end <= TC_DEFAULT_MEMORY) return 1;
+    int line = 1, column = 1;
+    for (int i = 0; i < g->u->decl_count; i++) {
+        decl *d = &g->u->decls[i];
+        if (!d->is_const && d->address + decl_trytes(d) > TC_DEFAULT_MEMORY) {
+            line = d->line;
+            column = d->column;
+            break;
+        }
+    }
+    diag(g->result, line, column, "the program does not fit in %lld trytes of memory", (long long)TC_DEFAULT_MEMORY);
+    return 0;
 }
 
 static int64_t encode(int op, int a, int b, int long_form, int64_t short_imm) {
@@ -900,27 +971,36 @@ static void hept_word(int64_t word, char *out) {
     *out = 0;
 }
 
-static const char *line_text(const char *src, int line, int *length) {
-    const char *p = src;
-    for (int l = 1; l < line && *p; l++) {
-        while (*p && *p != '\n') p++;
-        if (*p) p++;
+typedef struct {
+    const char *src, *at;
+    int line;
+} source_cursor;
+
+static const char *line_text(source_cursor *c, int line, int *length) {
+    if (line < c->line) {
+        c->at = c->src;
+        c->line = 1;
     }
-    const char *end = p;
+    for (; c->line < line && *c->at; c->line++) {
+        while (*c->at && *c->at != '\n') c->at++;
+        if (*c->at) c->at++;
+    }
+    const char *end = c->at;
     while (*end && *end != '\n' && *end != '\r') end++;
-    *length = (int)(end - p);
-    return p;
+    *length = (int)(end - c->at);
+    return c->at;
 }
 
 static int64_t word_at(const int16_t *mem, int64_t a) { return mem[a] + mem[a + 1] * tc_pow3(9) + mem[a + 2] * tc_pow3(18); }
 
 static void build_listing(gen *g, const char *src, const int16_t *mem) {
     text t = {0};
-    int last_line = -1;
+    source_cursor cursor = {src, src, 1};
+    int last_line = -1, next_item = 0;
     for (int64_t a = 0; a < g->code_end;) {
         int line = 0;
-        for (int i = 0; i < g->count; i++)
-            if (g->items[i].address == a) line = g->items[i].line;
+        while (next_item < g->count && g->items[next_item].address < a) next_item++;
+        for (int i = next_item; i < g->count && g->items[i].address == a; i++) line = g->items[i].line;
         int64_t w = word_at(mem, a);
         int has_next = a + 6 <= g->data_end;
         char dis[160], hw[16], hi[16] = "";
@@ -930,7 +1010,7 @@ static void build_listing(gen *g, const char *src, const int16_t *mem) {
         append(&t, "%8lld  %s %-9s  %-32s", (long long)a, hw, hi, dis);
         if (line && line != last_line) {
             int n;
-            const char *s = line_text(src, line, &n);
+            const char *s = line_text(&cursor, line, &n);
             append(&t, "  | %4d  %.*s", line, n, s);
             last_line = line;
         }
@@ -1021,6 +1101,7 @@ int generate(unit *u, const char *src, terry_result *result) {
     int converged = 0;
     for (int iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
         layout(&g);
+        if (!fits_memory(&g)) return 0;
         int changed = resolve(&g, 0);
         if (changed < 0) return 0;
         if (!changed) {
@@ -1035,6 +1116,10 @@ int generate(unit *u, const char *src, terry_result *result) {
     resolve(&g, 1);
     if (result->diagnostic_count > errors) return 0;
     int16_t *mem = calloc((size_t)(g.data_end ? g.data_end : 1), sizeof *mem);
+    if (!mem) {
+        diag(result, 1, 1, "out of memory");
+        return 0;
+    }
     for (int i = 0; i < g.count; i++) emit_item(&g, &g.items[i], mem);
     if (!fill_data(&g, mem)) return 0;
     tc_program *p = &result->program;

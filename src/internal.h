@@ -68,6 +68,7 @@ typedef struct {
 struct expr {
     expr_kind kind;
     int line, column;
+    int height;
     tc_big number;
     char name[64];
     int reg_field;
@@ -125,6 +126,8 @@ typedef struct {
     int string_length;
     int line, column;
     int64_t address;
+    int folding, folded;
+    tc_big value;
 } decl;
 
 typedef struct {

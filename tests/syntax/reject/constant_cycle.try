@@ -1,0 +1,5 @@
+# error: 3:11 constant definitions refer to each other in a cycle
+const a = b + 1
+const b = a
+Start
+3a = a
