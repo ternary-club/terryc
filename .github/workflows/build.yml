@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [v1]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -42,3 +43,29 @@ jobs:
         run: TAYLOR=taylor/build/taylor SEED=${{ github.run_number }} python3 tests/semantics_test.py 1000
       - name: Conformance corpus
         run: TERRYC=build/terryc python3 taylor/tests/conformance.py
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [native, contract]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          for pair in ubuntu-latest:linux-x86_64 ubuntu-24.04-arm:linux-arm64 macos-latest:macos-arm64 windows-latest:windows-x86_64; do
+            os=${pair%%:*}
+            label=${pair#*:}
+            if [ -f "dist/terryc-$os/Release/terryc.exe" ]; then
+              cp "dist/terryc-$os/Release/terryc.exe" "out/terryc-$label.exe"
+            else
+              cp "dist/terryc-$os/terryc" "out/terryc-$label"
+            fi
+          done
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
